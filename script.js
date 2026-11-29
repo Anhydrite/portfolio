@@ -520,7 +520,7 @@ loadProjects();
 
   // Pas de DPR ici : le fond est rendu à RENDER_SCALE × taille CSS (voir resize()). Le `DPR`
   // global du fichier ne concerne que le canvas de la signature.
-  let reduced=motion.matches,raf=0,last=0,W=0,H=0,scrolling=false,scrollTimer=0,accumulator=0;
+  let reduced=motion.matches,raf=0,last=0,W=0,H=0,scrolling=false,scrollTimer=0,accumulator=0,lastRender=0;
   const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
 
   // ---------- Paramètres physiques (tunables) ----------
@@ -577,6 +577,24 @@ loadProjects();
   const PART_RADIUS=0.026;         // rayon de rendu d'une particule (lisse)
   const RENDER_SCALE=0.7;          // canvas = RENDER_SCALE × taille CSS (fond flouté 54px : le détail
                                     // sous ~27 px CSS est détruit → rendre plus fin est du gaspillage)
+  // --- Flou cuits dans le shader (remplace `filter:blur(54px) saturate(1.18)` de style.css) ---
+  // Le `filter` CSS était le SEUL poste mesurable du compositeur : il force le compositeur à
+  // reflouter une surface PLEIN ÉCRAN à chaque frame (mesuré 82 → 25 ms en rendu logiciel, et
+  // seul générateur de frames > 12 ms au défilement sur GPU). Il est reproduit ici en 3 passes
+  // à basse résolution (σ divisé par BLUR_DIV, donc BLUR_DIV² fois moins de fragments).
+  const BLUR_CSS=54;               // σ du flou historique en px CSS (à garder synchrone avec l'ancien style)
+  const BLUR_SIGMA=BLUR_CSS*RENDER_SCALE; // σ en pixels du canvas
+  const BLUR_DIV=4;                // facteur de sous-échantillonnage de la passe de flou
+  const BLUR_SAT=1.18;             // saturation de la charte (ancien `saturate(1.18)` du filtre CSS)
+  // --- Cadence de RENDU du fond (la simulation n'est pas concernée) ---
+  // Le fond est flouté à σ=54 px CSS : aucune de ses fréquences temporelles n'est plus fine que
+  // l'image elle-même, donc le rendre à 30 Hz au lieu de la cadence écran est invisible, alors
+  // que le coût GPU est divisé d'autant (mesuré : voir AGENTS.md §3.6). La physique continue à
+  // 240 Hz (FIXED) : seule la fréquence des `render()` baisse, pas le comportement du fluide.
+  const RENDER_FPS=30;             // images/s du fond (30 = 1 image toutes les ~4 frames à 120 Hz)
+  const RENDER_INTERVAL=1000/RENDER_FPS;
+  const RENDER_SLACK=2;            // tolérance (ms) : sans elle, la gigue de rAF ferait sauter un
+                                   // créneau et on tomberait à 24 fps au lieu de 30
   const DENS_REF=960;              // hauteur de référence du champ de densité (calibrage du relief)
   const DENS_H=480, DENS_W=768;    // champ de densité : aspect FIXE 1,6 (le monde est borné à
                                     // [0.4;3.0] : le splat n'est isotrope qu'à 1,6 - c'était déjà
@@ -1164,6 +1182,54 @@ loadProjects();
     }`;
   const comp=makeProg(compVS,compFS,['uRes','uDens','uDensSize']);
 
+  // --- Passes 3a/3b/3c : FLOU SÉPARABLE + SATURATION (remplace le `filter` CSS) ---
+  // 3a : sous-échantillonnage du composite à 1/BLUR_DIV (une seule lecture bilinéaire : le flou
+  //      qui suit détruit les hautes fréquences, inutile de moyenner proprement).
+  // 3b : gaussienne HORIZONTALE puis VERTICALE à cette résolution (σ/BLUR_DIV) : 2 × (6σ/DIV+1)
+  //      taps sur 1/BLUR_DIV² des pixels du canvas (52 taps et 1/16 des pixels avec DIV=4),
+  //      soit ~200× moins de taps qu'un flou plein écran à σ complet.
+  // 3c : remontée bilinéaire vers le canvas + `saturate(1.18)` (même matrice Rec.709 que CSS).
+  // Hors du canvas, le flou CSS échantillonne du transparent : on pèse 0 pour retrouver des bords
+  // légèrement assombris (sinon CLAMP_TO_EDGE étend la lave jusqu'au bord).
+  const BLUR_SIG=BLUR_SIGMA/BLUR_DIV;   // σ de la gaussienne à la résolution du flou
+  const BLUR_R=Math.ceil(BLUR_SIG*3);   // rayon = 3σ
+  let BLUR_WSUM=0; for(let i=-BLUR_R; i<=BLUR_R; i++)BLUR_WSUM+=Math.exp(-(i*i)/(2*BLUR_SIG*BLUR_SIG));
+  const downFS=`#version 300 es
+    precision highp float;
+    uniform sampler2D uSrc; uniform vec2 uRes;
+    out vec4 outColor;
+    void main(){ outColor=texture(uSrc, gl_FragCoord.xy/uRes); }`;
+  const blurFS=`#version 300 es
+    precision highp float;
+    uniform sampler2D uSrc; uniform vec2 uRes; uniform vec2 uDir;
+    out vec4 outColor;
+    const float SIGMA=${BLUR_SIG.toFixed(4)};
+    void main(){
+      vec2 uv=gl_FragCoord.xy/uRes;
+      vec2 st=uDir/uRes;
+      vec3 sum=vec3(0.0);
+      for(int i=-${BLUR_R};i<=${BLUR_R};i++){
+        float fi=float(i);
+        float w=exp(-(fi*fi)/(2.0*SIGMA*SIGMA));
+        vec2 p=uv+st*fi;
+        if(p.x<0.0||p.x>1.0||p.y<0.0||p.y>1.0)continue;   // hors du canvas : poids 0 (comme CSS)
+        sum+=texture(uSrc,p).rgb*w;
+      }
+      outColor=vec4(sum/${BLUR_WSUM.toFixed(6)},1.0);  // poids total CONSTANT → les bords restent sombres
+    }`;
+  const outFS=`#version 300 es
+    precision highp float;
+    uniform sampler2D uSrc; uniform vec2 uRes; uniform float uSat;
+    out vec4 outColor;
+    void main(){
+      vec3 c=texture(uSrc, gl_FragCoord.xy/uRes).rgb;
+      float l=dot(c, vec3(0.213,0.715,0.072));   // matrice de saturate() CSS (Rec.709)
+      outColor=vec4(mix(vec3(l), c, uSat),1.0);
+    }`;
+  const down=makeProg(compVS,downFS,['uSrc','uRes']);
+  const blurP=makeProg(compVS,blurFS,['uSrc','uRes','uDir']);
+  const outp=makeProg(compVS,outFS,['uSrc','uRes','uSat']);
+
   // --- Rendu métaballe 2 passes : champ de densité (FBO basse résolution) + iso-surface ---
   const fullTri=gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,fullTri);
@@ -1174,6 +1240,14 @@ loadProjects();
   const splatPosLoc=gl.getAttribLocation(splat.p,'aPos');
   const splatTempLoc=gl.getAttribLocation(splat.p,'aTemp');
   const compPosLoc=gl.getAttribLocation(comp.p,'aPos');
+  // Triangle plein écran pour les passes de flou/remontée (chacun a son propre `aPos`)
+  const triLoc={down:gl.getAttribLocation(down.p,'aPos'),blur:gl.getAttribLocation(blurP.p,'aPos'),out:gl.getAttribLocation(outp.p,'aPos')};
+  function drawTri(loc){
+    gl.bindBuffer(gl.ARRAY_BUFFER,fullTri);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
 
   // FBO + texture de densité (RGBA8 portable ; dimensions déclarées avec les constantes de rendu)
   const densTex=gl.createTexture();
@@ -1187,6 +1261,24 @@ loadProjects();
   gl.bindFramebuffer(gl.FRAMEBUFFER,densFBO);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,densTex,0);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+
+  // Cibles hors écran : composite (résolution canvas) + 2 cibles de flou (canvas/BLUR_DIV).
+  function makeTarget(w,h){
+    const t=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    const f=gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER,f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    return {t,f,w,h};
+  }
+  function freeTarget(tg){if(!tg)return;gl.deleteTexture(tg.t);gl.deleteFramebuffer(tg.f);}
+  let compTgt=null,blurA=null,blurB=null;   // allouées par resize()
 
   function render(){
     const n=Math.min(P.length,RENDER_MAX);
@@ -1227,8 +1319,8 @@ loadProjects();
     gl.drawArrays(gl.POINTS,0,n);
     gl.blendEquation(gl.FUNC_ADD);
 
-    // ---- Passe 2 : iso-surface sur le champ de densité + fond ----
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    // ---- Passe 2 : iso-surface sur le champ de densité + fond, dans la cible hors écran ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER,compTgt.f);
     gl.viewport(0,0,canvas.width,canvas.height);
     gl.disable(gl.BLEND);
     gl.useProgram(comp.p);
@@ -1241,6 +1333,40 @@ loadProjects();
     gl.enableVertexAttribArray(compPosLoc);
     gl.vertexAttribPointer(compPosLoc,2,gl.FLOAT,false,0,0);
     gl.drawArrays(gl.TRIANGLES,0,3);
+
+    // ---- Passe 3a : sous-échantillonnage du composite à 1/BLUR_DIV ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER,blurA.f);
+    gl.viewport(0,0,blurA.w,blurA.h);
+    gl.useProgram(down.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D,compTgt.t);
+    gl.uniform1i(down.u.uSrc,0);
+    gl.uniform2f(down.u.uRes,blurA.w,blurA.h);
+    drawTri(triLoc.down);
+
+    // ---- Passe 3b : gaussienne horizontale puis verticale à basse résolution ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER,blurB.f);
+    gl.useProgram(blurP.p);
+    gl.bindTexture(gl.TEXTURE_2D,blurA.t);
+    gl.uniform1i(blurP.u.uSrc,0);
+    gl.uniform2f(blurP.u.uRes,blurB.w,blurB.h);
+    gl.uniform2f(blurP.u.uDir,1,0);
+    drawTri(triLoc.blur);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,blurA.f);
+    gl.bindTexture(gl.TEXTURE_2D,blurB.t);
+    gl.uniform2f(blurP.u.uRes,blurA.w,blurA.h);
+    gl.uniform2f(blurP.u.uDir,0,1);
+    drawTri(triLoc.blur);
+
+    // ---- Passe 3c : remontée bilinéaire vers le canvas + saturation de la charte ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.useProgram(outp.p);
+    gl.bindTexture(gl.TEXTURE_2D,blurA.t);
+    gl.uniform1i(outp.u.uSrc,0);
+    gl.uniform2f(outp.u.uRes,canvas.width,canvas.height);
+    gl.uniform1f(outp.u.uSat,BLUR_SAT);
+    drawTri(triLoc.out);
 
     // restore default blend
     gl.blendEquation(gl.FUNC_ADD);
@@ -1255,14 +1381,25 @@ loadProjects();
     if(!P.length){aspect=newAspect;initParticles();}
     else{const k=newAspect/aspect;for(let i=0;i<P.length;i++){P[i].x*=k;P[i].px*=k;}aspect=newAspect;}
     setupGrid();
-    // Résolution du canvas : le fond est TOUJOURS flouté par `filter:blur(54px)` côté
-    // compositeur (voir style.css) : toute fréquence spatiale plus fine que ~27 px CSS est
-    // détruite avant l'écran. Rendre à RENDER_SCALE px CSS par pixel (sans tenir compte du
-    // DPR) divise par (DPR/RENDER_SCALE)² le nombre de fragments de la passe composite ET
-    // le coût du flou, sans différence visible (mesuré par diff d'images).
+    // Résolution du canvas : le fond est flouté à σ=54 px CSS par la passe de flou cuite dans
+    // le shader (BLUR_SIGMA) : toute fréquence spatiale plus fine que ~27 px CSS est détruite
+    // avant l'écran. Rendre à RENDER_SCALE px CSS par pixel (sans tenir compte du DPR) divise
+    // par (DPR/RENDER_SCALE)² le nombre de fragments du composite, du flou et de la remontée,
+    // sans différence visible (mesuré par diff d'images).
     canvas.width=Math.max(1,Math.round(W*RENDER_SCALE));
     canvas.height=Math.max(1,Math.round(H*RENDER_SCALE));
     gl.viewport(0,0,canvas.width,canvas.height);
+    // Cibles hors écran : composite à la résolution du canvas, flou à 1/BLUR_DIV (le flou
+    // CSS n'existe plus, c'est ce couple de cibles qui le remplace) - réalloué seulement si
+    // la taille change (pas de fuite de textures au défilement).
+    if(!compTgt||compTgt.w!==canvas.width||compTgt.h!==canvas.height){
+      freeTarget(compTgt);compTgt=makeTarget(canvas.width,canvas.height);
+    }
+    const bw=Math.max(1,Math.ceil(canvas.width/BLUR_DIV)),bh=Math.max(1,Math.ceil(canvas.height/BLUR_DIV));
+    if(!blurA||blurA.w!==bw||blurA.h!==bh){
+      freeTarget(blurA);freeTarget(blurB);
+      blurA=makeTarget(bw,bh);blurB=makeTarget(bw,bh);
+    }
     render();
   }
 
@@ -1282,12 +1419,14 @@ loadProjects();
     let steps=0;
     while(accumulator>=FIXED&&steps<12){step(FIXED);accumulator-=FIXED;steps++;}
     if(steps===12)accumulator=0;
-    render();
+    // Rendu limité à RENDER_FPS : le fluide avance à chaque frame, l'image n'est renvoyée qu'aux
+    // créneaux (~30 Hz). Un rendu à 30 Hz ne coûte pas moins de simulation, seulement moins de GPU.
+    if(now-lastRender>=RENDER_INTERVAL-RENDER_SLACK){render();lastRender=now;}
     raf=requestAnimationFrame(frame);
   }
 
   function stop(){if(raf){cancelAnimationFrame(raf);raf=0;}last=0;}
-  function start(){if(!reduced&&!document.hidden&&!raf){last=0;accumulator=0;raf=requestAnimationFrame(frame);}}
+  function start(){if(!reduced&&!document.hidden&&!raf){last=0;accumulator=0;lastRender=0;raf=requestAnimationFrame(frame);}}
   function updateMotion(){
     reduced=motion.matches;stop();
     if(!reduced)start();

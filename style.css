@@ -58,9 +58,11 @@ body{margin:0;color:var(--txt);font-family:var(--sans);background:#000;line-heig
 
 /* ---- FOND LAMPE À LAVE : canvas métaballs derrière le contenu ---- */
 #lava-bg{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;background:#000;isolation:isolate}
-#lava-canvas{display:block;width:100%;height:100%;opacity:1;contain:strict;transform:translateZ(0);will-change:transform;
-  /* GROS FLUO DOUX : la lave devient de la matière veloutée (plus de formes métaballe brut) */
-  filter:blur(54px) saturate(1.18)}
+#lava-canvas{display:block;width:100%;height:100%;opacity:1;contain:strict;transform:translateZ(0);will-change:transform}
+/* Note : le flou (σ = 54 px CSS) et `saturate(1.18)` ne sont PLUS appliqués ici par un `filter`
+   CSS : c'est le seul poste de compositeur mesurable du site (une relecture + flou plein écran
+   à chaque frame). Ils sont cuits dans la passe de flou du shader WebGL (voir BLUR_* dans
+   script.js). Ne pas réintroduire de `filter` ici : ce serait un double flou. */
 .lava-fallback{display:none;position:absolute;inset:0;background:#02050b}
 #lava-bg.is-fallback #lava-canvas{display:none}
 #lava-bg.is-fallback .lava-fallback{display:block}
