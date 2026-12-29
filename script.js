@@ -21,7 +21,7 @@ const rail=document.querySelector('.scroll-rail');
 const railDot=rail?.querySelector('.scroll-rail-dot');
 const railLabel=rail?.querySelector('.scroll-rail-label');
 const prog=document.getElementById('prog');
-const sectionLabels={hero:'01 · ACCUEIL',about:'02 · À PROPOS',skills:'03 · COMPÉTENCES',projects:'04 · PROJETS',contact:'05 · CONTACT'};
+const sectionLabels={hero:'01 · ACCUEIL',about:'02 · À PROPOS',skills:'03 · COMPÉTENCES',projects:'04 · PROJETS',tools:'05 · OUTILS PERSO',contact:'06 · CONTACT'};
 const SPY_TOL=0.12;                // une section devient active dès que son haut entre de SPY_TOL×hauteur
                                    // de fenêtre : absorbe les arrondis de défilement et les micro-décalages
                                    // de mise en page (polices, images) qui laissaient le surlignage sur la
