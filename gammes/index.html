@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Gammes — Apprendre les gammes majeures et mineures</title>
+    <meta
+      name="description"
+      content="Apprenez les gammes majeures et mineures naturelles : notes, accords, degrés et morceaux, au micro ou au clic."
+    />
+    <meta name="theme-color" content="#0d0f14" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Aller au contenu</a>
+
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M8 40V22M8 22l16-14 16 14v18" />
+            <path d="M18 40V28h12v12" />
+            <circle cx="24" cy="10" r="2.6" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <div>
+          <h1>Gammes</h1>
+          <p class="subtitle">Notes · Accords · Degrés · Morceaux</p>
+        </div>
+      </div>
+    </header>
+
+    <nav class="top-tabs" aria-label="Sections de l’application">
+      <button type="button" class="tab-btn" id="tab-config" data-tab="config" role="tab" aria-selected="false" aria-controls="panel-config">Config</button>
+      <button type="button" class="tab-btn is-active" id="tab-quiz" data-tab="quiz" role="tab" aria-selected="true" aria-controls="panel-quiz">Quiz</button>
+    </nav>
+
+    <main id="main" class="layout" data-active-tab="quiz">
+      <section class="panel config-panel" id="panel-config" data-panel="config" role="tabpanel" aria-labelledby="tab-config" hidden>
+        <div class="card">
+          <div class="card-head">
+            <h3>Mode</h3>
+          </div>
+          <div class="mode-grid" role="group" aria-label="Mode d'exercice">
+            <button type="button" class="mode-btn" data-mode="notes">Notes</button>
+            <button type="button" class="mode-btn" data-mode="chords">Accords</button>
+            <button type="button" class="mode-btn" data-mode="degrees">Degrés</button>
+            <button type="button" class="mode-btn" data-mode="songs">Morceaux</button>
+          </div>
+          <p id="mode-hint" class="hint"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Tonalité</h3>
+            <span id="key-badge" class="count-badge"></span>
+          </div>
+          <label class="timer-row" for="tonic-select">
+            <span>Fondamentale</span>
+            <select id="tonic-select"></select>
+          </label>
+          <div class="segmented" role="group" aria-label="Type de gamme">
+            <button type="button" class="seg-btn" data-scale-mode="major">Majeur</button>
+            <button type="button" class="seg-btn" data-scale-mode="minor">Mineur naturel</button>
+          </div>
+        </div>
+
+        <div class="card" id="degrees-card">
+          <div class="card-head">
+            <h3>Degrés</h3>
+            <span id="degrees-count" class="count-badge"></span>
+          </div>
+          <div id="degree-chips" class="chips" role="group" aria-label="Degrés à travailler"></div>
+          <p class="hint">Utilisés en modes Notes, Accords et Degrés.</p>
+        </div>
+
+        <div class="card" id="answer-card">
+          <div class="card-head">
+            <h3>Réponse</h3>
+          </div>
+          <label class="timer-row" for="answer-type" id="answer-type-row">
+            <span>Degrés : répondre en</span>
+            <select id="answer-type">
+              <option value="notes">Notes</option>
+              <option value="chords">Accords</option>
+            </select>
+          </label>
+          <label class="timer-row" for="display-type" id="display-type-row">
+            <span>Morceaux : afficher en</span>
+            <select id="display-type">
+              <option value="degrees">Degrés (romains)</option>
+              <option value="chords">Accords nommés</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Réglages</h3>
+          </div>
+          <label class="timer-row" for="question-count">
+            <span>Nombre de questions</span>
+            <input type="number" id="question-count" min="1" max="200" step="1" inputmode="numeric" value="10" />
+          </label>
+          <label class="timer-row" for="timer-input">
+            <span>Temps par question (s)</span>
+            <input type="number" id="timer-input" min="1" max="300" step="1" inputmode="numeric" value="15" />
+          </label>
+          <label class="timer-row" for="detector">
+            <span>Détecteur de notes</span>
+            <select id="detector">
+              <option value="builtin">Interne (rapide)</option>
+              <option value="basicpitch">Basic Pitch (IA, plus lent)</option>
+            </select>
+          </label>
+          <label class="check-row" for="enable-mic">
+            <input type="checkbox" id="enable-mic" checked />
+            <span>Activer la détection au micro</span>
+          </label>
+          <p class="hint">Sans micro, répondez en cliquant sur les notes ou les accords.</p>
+          <div id="selection-errors" class="warning" role="alert" hidden></div>
+          <button type="button" class="primary wide-btn" id="start-quiz">Lancer le quiz →</button>
+        </div>
+
+        <div class="card" id="reference-card">
+          <div class="card-head">
+            <h3>Référence — <span id="reference-title"></span></h3>
+          </div>
+          <div class="table-wrap">
+            <table class="reference-table">
+              <thead>
+                <tr><th>Degré</th><th>Note</th><th>Accord</th><th>Notes de l’accord</th></tr>
+              </thead>
+              <tbody id="reference-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel quiz-panel" id="panel-quiz" data-panel="quiz" role="tabpanel" aria-labelledby="tab-quiz">
+        <div class="card quiz-card">
+          <div class="quiz-top">
+            <div class="exercise-meta">
+              <span id="progress-label" class="progress-label">0 / 0</span>
+              <span id="quiz-timer-text" class="pill pill-dim" hidden>0 s</span>
+            </div>
+            <button type="button" class="mini-btn" id="quiz-skip" hidden>Passer</button>
+            <button type="button" class="mini-btn" id="quiz-quit" hidden>Quitter</button>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
+          </div>
+          <div class="timer-track" id="quiz-timer-row" hidden>
+            <div id="timer-bar" class="timer-bar" style="width: 100%"></div>
+          </div>
+
+          <div id="quiz-idle">
+            <p class="eyebrow">Quiz</p>
+            <h2>Prêt à jouer</h2>
+            <p id="quiz-idle-summary" class="hint"></p>
+            <button type="button" class="primary wide-btn" id="quiz-start">Démarrer le quiz</button>
+          </div>
+
+          <div id="quiz-body" hidden>
+            <p class="eyebrow" id="quiz-eyebrow">Question</p>
+            <h2 id="quiz-prompt" class="target-chord">—</h2>
+            <p id="quiz-subprompt" class="hint"></p>
+            <div id="song-options" class="song-options" hidden></div>
+            <p id="quiz-live" class="quiz-live" aria-live="polite" hidden></p>
+            <p id="quiz-feedback" class="feedback" role="status" hidden></p>
+            <div id="click-fallback" class="click-fallback" hidden>
+              <p class="hint">Répondre au clic :</p>
+              <div id="click-options" class="chips click-options"></div>
+            </div>
+          </div>
+
+          <div id="quiz-result" hidden>
+            <p class="eyebrow">Quiz terminé</p>
+            <h2>Score</h2>
+            <p id="quiz-score-text" class="summary"></p>
+            <div id="quiz-errors" class="quiz-errors"></div>
+            <div class="exercise-actions">
+              <button type="button" class="primary" id="quiz-restart">Recommencer</button>
+            </div>
+          </div>
+
+          <div class="quiz-actions">
+            <button type="button" class="secondary" id="mic-toggle" aria-pressed="false">Activer le micro</button>
+            <span id="mic-status-badge" class="badge">Inactif</span>
+          </div>
+          <div id="mic-error" class="warning" role="alert" hidden></div>
+          <div id="mic-panel" hidden>
+            <div class="mic-status-row">
+              <span class="mic-dot" aria-hidden="true"></span>
+              <span id="mic-status-text">En écoute…</span>
+            </div>
+            <div id="mic-result" class="feedback" role="status"></div>
+            <div class="mic-actions">
+              <button type="button" class="mini-btn" id="mic-reset">Recalibrer le micro</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
